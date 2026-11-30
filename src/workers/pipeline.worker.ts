@@ -72,9 +72,24 @@ function cleanEmail(email: string): string {
 
 function cleanPhoneSimple(phone: string): string {
   if (!phone) return "";
-  const digits = phone.replace(/\D/g, "");
+  const cleaned = phone.trim();
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 6) return "";
+  return cleaned;
+}
+
+function canonicalPhoneDedupKey(phone: string): string {
+  if (!phone) return "";
+  let digits = phone.replace(/[^\d]/g, "");
   if (digits.length < 7) return "";
-  return digits.length >= 10 ? `+${digits}` : digits;
+  if (/^549\d{10}$/.test(digits)) digits = digits.slice(3);
+  else if (/^54\d{10}$/.test(digits)) digits = digits.slice(2);
+  else if (/^5959\d{8}$/.test(digits)) digits = digits.slice(3);
+  else if (/^5989\d{7}$/.test(digits)) digits = digits.slice(3);
+  else if (/^55\d{10,11}$/.test(digits)) digits = digits.slice(2);
+  else if (/^569\d{8}$/.test(digits)) digits = digits.slice(2);
+  else if (digits.length >= 10 && digits.startsWith("0")) digits = digits.slice(1);
+  return digits.length >= 8 ? digits.slice(-10) : digits.slice(-7);
 }
 
 function autoSplitName(firstName: string, lastName: string): { firstName: string; lastName: string } {
@@ -147,7 +162,7 @@ class DedupIndex {
 
   add(contact: { id: string; firstName: string; lastName: string; email: string; whatsapp: string }): { isDuplicate: boolean; duplicateOf?: string; confidence: number } {
     const emailNorm = contact.email ? normalize(contact.email) : "";
-    const phoneDigits = contact.whatsapp ? contact.whatsapp.replace(/\D/g, "").slice(-7) : "";
+    const phoneDigits = contact.whatsapp ? canonicalPhoneDedupKey(contact.whatsapp) : "";
     const fullName = normalize(`${contact.firstName} ${contact.lastName}`);
 
     if (emailNorm && this.emailIndex.has(emailNorm)) {

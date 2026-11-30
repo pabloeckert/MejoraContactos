@@ -1,4 +1,5 @@
-import { Play, Pause, Square, Loader2, Trash2, RotateCcw, Shield } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Play, Pause, Square, Loader2, Trash2, RotateCcw, Shield, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -8,11 +9,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ColumnMapper } from "./ColumnMapper";
 import { PipelineVisualizer } from "./PipelineVisualizer";
 import { useContactProcessing } from "@/hooks/useContactProcessing";
-import type { ParsedFile, UnifiedContact } from "@/types/contact";
+import { getContactCount } from "@/lib/db";
+import type { GrayZoneCase, ParsedFile, UnifiedContact } from "@/types/contact";
 
 interface ProcessingPanelProps {
   files: ParsedFile[];
-  onProcessingComplete: (contacts: UnifiedContact[]) => void;
+  onProcessingComplete: (contacts: UnifiedContact[], grayZoneCases?: GrayZoneCase[]) => void;
   onResetAll?: () => void;
 }
 
@@ -33,11 +35,22 @@ const COUNTRIES = [
 
 export function ProcessingPanel({ files, onProcessingComplete, onResetAll }: ProcessingPanelProps) {
   const p = useContactProcessing(files);
+  const [accumulatedCount, setAccumulatedCount] = useState(0);
+  const [useAccumulatedRecord, setUseAccumulatedRecord] = useState(true);
+
+  useEffect(() => {
+    getContactCount()
+      .then((count) => setAccumulatedCount(count))
+      .catch(() => setAccumulatedCount(0));
+  }, []);
 
   const handleStart = () => {
-    p.startProcessing((contacts) => {
-      onProcessingComplete(contacts);
-    });
+    p.startProcessing(
+      (contacts, grayZoneCases) => {
+        onProcessingComplete(contacts, grayZoneCases);
+      },
+      { useAccumulatedRecord: accumulatedCount > 0 && useAccumulatedRecord }
+    );
   };
 
   return (
@@ -74,6 +87,22 @@ export function ProcessingPanel({ files, onProcessingComplete, onResetAll }: Pro
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {accumulatedCount > 0 && (
+            <label className="flex items-center justify-between gap-3 rounded-lg border bg-emerald-500/10 border-emerald-500/30 px-3 py-2 text-xs cursor-pointer">
+              <span className="flex items-center gap-2 text-foreground">
+                <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>
+                  Usar tu <strong>Tabla Récord previa ({accumulatedCount.toLocaleString()} contactos)</strong> como base segura de validación
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={useAccumulatedRecord}
+                onChange={(e) => setUseAccumulatedRecord(e.target.checked)}
+                className="h-4 w-4 accent-emerald-600"
+              />
+            </label>
+          )}
           {(p.isActive || p.stats.status === "done") && <PipelineVisualizer pipelineState={p.pipelineState} />}
 
           <div className="flex gap-2 justify-between flex-wrap">

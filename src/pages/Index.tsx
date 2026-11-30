@@ -11,11 +11,13 @@ import { OnboardingWizard } from "@/components/OnboardingWizard";
 import { EmptyState } from "@/components/EmptyState";
 import { PreviewPanel } from "@/components/PreviewPanel";
 import { SimpleMode } from "@/components/SimpleMode";
+import { GrayZonePanel } from "@/components/GrayZonePanel";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { analytics } from "@/lib/analytics";
+import { applyGrayZoneDecision, applyBulkGrayZoneDecision } from "@/lib/gray-zone";
 import { saveContacts, updateContact, deleteContact, clearContacts, saveHistorySnapshot } from "@/lib/db";
 import { handleError } from "@/lib/error-handler";
-import type { ParsedFile, UnifiedContact } from "@/types/contact";
+import type { GrayZoneCase, GrayZoneCategory, GrayZoneDecision, ParsedFile, UnifiedContact } from "@/types/contact";
 import { Upload, Zap, Users, Download, BarChart3, Settings, Moon, Sun, Sparkles, Settings2, Globe } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { HistoryPanel } from "@/components/HistoryPanel";
@@ -33,6 +35,7 @@ const TABS = ["import", "process", "results", "export", "dashboard", "settings"]
 const Index = () => {
   const [files, setFiles] = useState<ParsedFile[]>([]);
   const [contacts, setContacts] = useState<UnifiedContact[]>([]);
+  const [grayZoneCases, setGrayZoneCases] = useState<GrayZoneCase[]>([]);
   const [activeTab, setActiveTab] = useState("import");
   const { theme, setTheme } = useTheme();
   const { isInstallable, isStandalone, install } = usePWAInstall();
@@ -126,14 +129,26 @@ const Index = () => {
     setFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
-  const handleProcessingComplete = useCallback(async (processed: UnifiedContact[]) => {
+  const handleToggleFileTrust = useCallback((id: string) => {
+    setFiles((prev) =>
+      prev.map((f) =>
+        f.id === id
+          ? { ...f, trustLevel: f.trustLevel === "untrusted" ? "record" : "untrusted" }
+          : f
+      )
+    );
+  }, []);
+
+  const handleProcessingComplete = useCallback(async (processed: UnifiedContact[], detectedGrayCases?: GrayZoneCase[]) => {
     // Save snapshot before overwriting (for undo)
     if (contacts.length > 0) {
       await saveHistorySnapshot("clean", `Limpieza de ${files.length} archivo(s)`, contacts);
     }
     setContacts(processed);
+    setGrayZoneCases(detectedGrayCases || []);
     try {
       const clean = processed.filter((c) => !c.isDuplicate);
+      await clearContacts();
       await saveContacts(clean);
     } catch (err) {
       handleError(err, {
@@ -144,8 +159,46 @@ const Index = () => {
       });
       toast.error("Error guardando en base de datos local");
     }
+    setSimpleMode(false);
     setActiveTab("results");
   }, [contacts, files]);
+
+  const handleGrayZoneDecision = useCallback(
+    async (grayCase: GrayZoneCase, decision: GrayZoneDecision) => {
+      const { contacts: updatedContacts, updatedCase } = applyGrayZoneDecision(contacts, grayCase, decision);
+      setContacts(updatedContacts);
+      setGrayZoneCases((prev) => prev.map((c) => (c.id === updatedCase.id ? updatedCase : c)));
+      try {
+        await clearContacts();
+        await saveContacts(updatedContacts.filter((c) => !c.isDuplicate));
+      } catch {
+        // non-fatal
+      }
+      toast.success("Decisión aplicada");
+    },
+    [contacts]
+  );
+
+  const handleBulkGrayZoneDecision = useCallback(
+    async (mode: GrayZoneDecision | "recommended", categoryFilter?: GrayZoneCategory) => {
+      const { contacts: updatedContacts, cases: updatedCases } = applyBulkGrayZoneDecision(
+        contacts,
+        grayZoneCases,
+        mode,
+        categoryFilter
+      );
+      setContacts(updatedContacts);
+      setGrayZoneCases(updatedCases);
+      try {
+        await clearContacts();
+        await saveContacts(updatedContacts.filter((c) => !c.isDuplicate));
+      } catch {
+        // non-fatal
+      }
+      toast.success("Decisión masiva aplicada sobre la Zona Gris");
+    },
+    [contacts, grayZoneCases]
+  );
 
   const handleUpdateContact = useCallback(async (contact: UnifiedContact) => {
     setContacts((prev) => prev.map((c) => (c.id === contact.id ? contact : c)));
@@ -166,6 +219,7 @@ const Index = () => {
     }
     setFiles([]);
     setContacts([]);
+    setGrayZoneCases([]);
     await clearContacts();
     setActiveTab("import");
     toast.success("Todo reiniciado");
@@ -177,6 +231,7 @@ const Index = () => {
   }, []);
 
   const uniqueCount = contacts.filter((c) => !c.isDuplicate).length;
+  const pendingGrayCount = grayZoneCases.filter((c) => !c.resolvedDecision).length;
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -291,6 +346,7 @@ const Index = () => {
             files={files}
             onFilesAdded={handleFilesAdded}
             onRemoveFile={handleRemoveFile}
+            onToggleFileTrust={handleToggleFileTrust}
             onProcessingComplete={handleProcessingComplete}
           />
         ) : null}
@@ -310,6 +366,11 @@ const Index = () => {
               <TabsTrigger value="results" className="text-xs gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
                 <Users className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Resultados</span>
+                {pendingGrayCount > 0 && (
+                  <Badge className="ml-1 h-4 px-1 text-[10px] bg-amber-500 text-white border-0">
+                    {pendingGrayCount}
+                  </Badge>
+                )}
               </TabsTrigger>
               <TabsTrigger value="export" className="text-xs gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
                 <Download className="h-3.5 w-3.5" />
@@ -327,7 +388,12 @@ const Index = () => {
 
             <TabsContent value="import">
               <div className="space-y-4">
-                <FileDropzone files={files} onFilesAdded={handleFilesAdded} onRemoveFile={handleRemoveFile} />
+                <FileDropzone
+                  files={files}
+                  onFilesAdded={handleFilesAdded}
+                  onRemoveFile={handleRemoveFile}
+                  onToggleFileTrust={handleToggleFileTrust}
+                />
                 {files.length > 0 && <PreviewPanel files={files} />}
               </div>
             </TabsContent>
@@ -357,11 +423,20 @@ const Index = () => {
                     action={files.length > 0 ? { label: "Ir a Procesar", onClick: () => setActiveTab("process") } : { label: "Importar archivos", onClick: () => setActiveTab("import") }}
                   />
                 ) : (
-                  <ContactsTable
-                    contacts={contacts}
-                    onUpdateContact={handleUpdateContact}
-                    onDeleteContact={handleDeleteContact}
-                  />
+                  <div className="space-y-4">
+                    {grayZoneCases.length > 0 && (
+                      <GrayZonePanel
+                        cases={grayZoneCases}
+                        onDecide={handleGrayZoneDecision}
+                        onBulkDecide={handleBulkGrayZoneDecision}
+                      />
+                    )}
+                    <ContactsTable
+                      contacts={contacts}
+                      onUpdateContact={handleUpdateContact}
+                      onDeleteContact={handleDeleteContact}
+                    />
+                  </div>
                 )}
               </ErrorBoundary>
             </TabsContent>

@@ -1,6 +1,5 @@
 /**
- * Deduplicación optimizada con índice hash O(n).
- * Reemplaza el approach O(n²) de Jaro-Winkler full-scan.
+ * Deduplicación optimizada con índice hash O(n) y fusión enriquecida.
  */
 
 function normalize(s: string): string {
@@ -10,6 +9,22 @@ function normalize(s: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]/g, "")
     .trim();
+}
+
+export function canonicalPhoneDedupKey(phone: string): string {
+  if (!phone) return "";
+  let digits = phone.replace(/[^\d]/g, "");
+  if (digits.length < 7) return "";
+  const corruptedForeign = digits.match(/^549?(5959\d{8}|5989\d{7}|55\d{10,11}|569\d{8})$/);
+  if (corruptedForeign) digits = corruptedForeign[1];
+  if (/^549\d{10}$/.test(digits)) digits = digits.slice(3);
+  else if (/^54\d{10}$/.test(digits)) digits = digits.slice(2);
+  else if (/^5959\d{8}$/.test(digits)) digits = digits.slice(3);
+  else if (/^5989\d{7}$/.test(digits)) digits = digits.slice(3);
+  else if (/^55\d{10,11}$/.test(digits)) digits = digits.slice(2);
+  else if (/^569\d{8}$/.test(digits)) digits = digits.slice(2);
+  else if (digits.length >= 10 && digits.startsWith("0")) digits = digits.slice(1);
+  return digits.length >= 8 ? digits.slice(-10) : digits.slice(-7);
 }
 
 function jaroWinkler(s1: string, s2: string): number {
@@ -62,64 +77,78 @@ export interface DedupResult {
   confidence: number;
 }
 
-interface ContactForDedup {
+export interface ContactForDedup {
   id: string;
   firstName: string;
   lastName: string;
   email: string;
   whatsapp: string;
+  company?: string;
+  jobTitle?: string;
+  city?: string;
+  notes?: string;
+  origin?: string;
 }
 
-/**
- * Índice hash para deduplicación O(n) en lugar de O(n²).
- * Mantiene índices por email, teléfono y nombre para búsquedas instantáneas.
- */
+export function enrichContactRecord<T extends ContactForDedup>(master: T, duplicate: T): void {
+  if (!master.firstName && duplicate.firstName) master.firstName = duplicate.firstName;
+  if (!master.lastName && duplicate.lastName) master.lastName = duplicate.lastName;
+  if (!master.email && duplicate.email) master.email = duplicate.email;
+  if (!master.company && duplicate.company) master.company = duplicate.company;
+  if (!master.jobTitle && duplicate.jobTitle) master.jobTitle = duplicate.jobTitle;
+  if (!master.city && duplicate.city) master.city = duplicate.city;
+  if (!master.notes && duplicate.notes) master.notes = duplicate.notes;
+  if (!master.origin && duplicate.origin) master.origin = duplicate.origin;
+  if (duplicate.whatsapp && duplicate.whatsapp.startsWith("+") && !master.whatsapp.startsWith("+")) {
+    master.whatsapp = duplicate.whatsapp;
+  } else if (!master.whatsapp && duplicate.whatsapp) {
+    master.whatsapp = duplicate.whatsapp;
+  }
+}
+
 export class DedupIndex {
-  // email normalizado → contactId
   private emailIndex = new Map<string, string>();
-
-  // últimos 7 dígitos del teléfono → contactId
   private phoneIndex = new Map<string, string>();
-
-  // nombre normalizado → [contactIds] (para fuzzy matching limitado)
   private nameIndex = new Map<string, string[]>();
-
-  // Map rápido de id → contacto para lookup O(1)
   private contactMap = new Map<string, ContactForDedup>();
-
-  // Todos los contactos para tracking y compatibilidad
   private contacts: ContactForDedup[] = [];
 
-  /**
-   * Agrega un contacto al índice y verifica si es duplicado.
-   * Complejidad: O(1) para email/teléfono, O(k) para nombre donde k << n.
-   */
+  private registerDuplicate(existingId: string, contact: ContactForDedup, confidence: number): DedupResult {
+    const existing = this.contactMap.get(existingId);
+    if (existing) {
+      enrichContactRecord(existing, contact);
+      if (existing.email) {
+        const em = normalize(existing.email);
+        if (em && !this.emailIndex.has(em)) this.emailIndex.set(em, existing.id);
+      }
+      if (existing.whatsapp) {
+        const pk = canonicalPhoneDedupKey(existing.whatsapp);
+        if (pk && !this.phoneIndex.has(pk)) this.phoneIndex.set(pk, existing.id);
+      }
+    }
+    return { isDuplicate: true, duplicateOf: existingId, confidence };
+  }
+
   add(contact: ContactForDedup, threshold = 0.88): DedupResult {
     // 1. Verificación exacta por email (O(1))
     if (contact.email) {
       const normalizedEmail = normalize(contact.email);
       if (normalizedEmail && this.emailIndex.has(normalizedEmail)) {
-        const existingId = this.emailIndex.get(normalizedEmail)!;
-        return { isDuplicate: true, duplicateOf: existingId, confidence: 100 };
+        return this.registerDuplicate(this.emailIndex.get(normalizedEmail)!, contact, 100);
       }
     }
 
-    // 2. Verificación exacta por teléfono (O(1))
+    // 2. Verificación exacta por clave telefónica nacional canónica (O(1))
     if (contact.whatsapp) {
-      const digits = contact.whatsapp.replace(/[^\d]/g, "");
-      if (digits.length >= 7) {
-        const last7 = digits.slice(-7);
-        if (this.phoneIndex.has(last7)) {
-          const existingId = this.phoneIndex.get(last7)!;
-          return { isDuplicate: true, duplicateOf: existingId, confidence: 95 };
-        }
+      const phoneKey = canonicalPhoneDedupKey(contact.whatsapp);
+      if (phoneKey && this.phoneIndex.has(phoneKey)) {
+        return this.registerDuplicate(this.phoneIndex.get(phoneKey)!, contact, 95);
       }
     }
 
     // 3. Fuzzy matching por nombre — solo contra candidatos del índice (O(k))
     const fullName = normalize(`${contact.firstName}${contact.lastName}`);
     if (fullName.length >= 3) {
-      // Buscar candidatos por primeros 3 caracteres (bucket)
       const bucket = fullName.slice(0, 3);
       const candidates = this.nameIndex.get(bucket) || [];
 
@@ -131,7 +160,7 @@ export class DedupIndex {
 
         const sim = jaroWinkler(fullName, candidateName);
         if (sim >= threshold) {
-          return { isDuplicate: true, duplicateOf: candidate.id, confidence: Math.round(sim * 100) };
+          return this.registerDuplicate(candidate.id, contact, Math.round(sim * 100));
         }
       }
     }
@@ -146,10 +175,8 @@ export class DedupIndex {
     }
 
     if (contact.whatsapp) {
-      const digits = contact.whatsapp.replace(/[^\d]/g, "");
-      if (digits.length >= 7) {
-        this.phoneIndex.set(digits.slice(-7), contact.id);
-      }
+      const phoneKey = canonicalPhoneDedupKey(contact.whatsapp);
+      if (phoneKey) this.phoneIndex.set(phoneKey, contact.id);
     }
 
     if (fullName.length >= 3) {
@@ -162,16 +189,10 @@ export class DedupIndex {
     return { isDuplicate: false, confidence: 70 };
   }
 
-  /**
-   * Retorna el número de contactos indexados.
-   */
   get size(): number {
     return this.contacts.length;
   }
 
-  /**
-   * Limpia todos los índices.
-   */
   clear(): void {
     this.emailIndex.clear();
     this.phoneIndex.clear();
@@ -180,5 +201,3 @@ export class DedupIndex {
     this.contacts = [];
   }
 }
-
-// Legacy checkDuplicate removed — use DedupIndex.add() instead (O(n) vs O(n²))

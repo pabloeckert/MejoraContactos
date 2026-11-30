@@ -1,3 +1,5 @@
+export type FileTrustLevel = "record" | "untrusted";
+
 export interface RawContact {
   [key: string]: string;
 }
@@ -10,6 +12,7 @@ export interface ParsedFile {
   rows: RawContact[];
   columns: string[];
   addedAt: Date;
+  trustLevel?: FileTrustLevel;
 }
 
 export interface ColumnMapping {
@@ -70,6 +73,42 @@ export interface UnifiedContact {
   relevanceScore?: number;
   segment?: "A" | "B" | "C";
   needsAIScoring?: boolean;
+  // Tabla Récord / Validación de confianza
+  trustLevel?: FileTrustLevel;
+  validatedByRecord?: boolean;
+}
+
+export type GrayZoneCategory =
+  | "data_conflict"
+  | "untrusted_enrichment"
+  | "fuzzy_match"
+  | "ambiguous_phone"
+  | "untrusted_bare_contact";
+
+export type GrayZoneDecision =
+  | "keep_record"
+  | "accept_merge"
+  | "replace_with_new"
+  | "keep_both"
+  | "discard_incoming";
+
+export interface GrayZoneFieldDiff {
+  field: ContactField;
+  label: string;
+  recordValue: string;
+  incomingValue: string;
+}
+
+export interface GrayZoneCase {
+  id: string;
+  category: GrayZoneCategory;
+  title: string;
+  justification: string;
+  masterContactId?: string;
+  incomingContactId: string;
+  diffs: GrayZoneFieldDiff[];
+  recommendedDecision: GrayZoneDecision;
+  resolvedDecision?: GrayZoneDecision;
 }
 
 export interface FieldValidation {

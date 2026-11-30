@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { validatePhone, validatePhoneBatch, getPhoneBadge, getLineTypeLabel } from "@/lib/phone-validator";
+import {
+  validatePhone,
+  validatePhoneBatch,
+  getPhoneBadge,
+  getLineTypeLabel,
+  inferCountryFromHints,
+  getCanonicalPhoneKey,
+} from "@/lib/phone-validator";
 
 // Ensure libphonenumber-js is loaded before running tests.
 // The phone-validator module lazy-loads it; in test environments with
@@ -150,5 +157,49 @@ describe("getLineTypeLabel", () => {
 
   it("should return unknown for undefined", () => {
     expect(getLineTypeLabel(undefined)).toBe("❓ Desconocido");
+  });
+});
+
+describe("non-Argentine & unknown-country phone repair", () => {
+  it("repairs corrupted 549595 Paraguay numbers to +595", () => {
+    const result = validatePhone("549595975178180", "AR");
+    expect(result.isValid).toBe(true);
+    expect(result.country).toBe("PY");
+    expect(result.e164).toBe("+595975178180");
+  });
+
+  it("repairs 00-prefixed international numbers", () => {
+    const result = validatePhone("00595981234567", "AR");
+    expect(result.isValid).toBe(true);
+    expect(result.country).toBe("PY");
+    expect(result.e164).toBe("+595981234567");
+  });
+
+  it("detects local Paraguay 09x mobile numbers via fallback when AR fails", () => {
+    const result = validatePhone("0975 178180", "AR");
+    expect(result.isValid).toBe(true);
+    expect(result.country).toBe("PY");
+    expect(result.e164).toBe("+595975178180");
+  });
+
+  it("infers country from city/country/notes hints", () => {
+    expect(inferCountryFromHints({ country: "Paraguay" })).toBe("PY");
+    expect(inferCountryFromHints({ city: "Encarnación" })).toBe("PY");
+    expect(inferCountryFromHints({ notes: "Contacto de Montevideo" })).toBe("UY");
+    expect(inferCountryFromHints({ city: "Desconocida" })).toBeUndefined();
+  });
+
+  it("uses hints to resolve ambiguous numbers", () => {
+    const result = validatePhone("981234567", "AR", { city: "Asunción" });
+    expect(result.isValid).toBe(true);
+    expect(result.country).toBe("PY");
+    expect(result.e164).toBe("+595981234567");
+  });
+
+  it("computes canonical phone key stripping country and mobile 9 prefix", () => {
+    expect(getCanonicalPhoneKey("+5493751505425")).toBe("3751505425");
+    expect(getCanonicalPhoneKey("3751505425")).toBe("3751505425");
+    expect(getCanonicalPhoneKey("549595975178180")).toBe("975178180");
+    expect(getCanonicalPhoneKey("0975178180")).toBe("975178180");
   });
 });

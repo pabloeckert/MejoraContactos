@@ -7,6 +7,11 @@ interface ContactRow {
   Empresa: string;
   Cargo: string;
   Email: string;
+  Ciudad: string;
+  Pais: string;
+  Notas: string;
+  Origen: string;
+  Confianza: string;
 }
 
 /** Escapa HTML para prevenir XSS en reportes */
@@ -20,6 +25,11 @@ function escapeHtml(str: string): string {
 }
 
 function contactToRow(c: UnifiedContact): ContactRow {
+  const confianza = c.validatedByRecord
+    ? "Validado por Record"
+    : c.trustLevel === "untrusted"
+      ? "A Validar"
+      : "Tabla Record";
   return {
     Nombre: c.firstName,
     Apellido: c.lastName,
@@ -27,6 +37,11 @@ function contactToRow(c: UnifiedContact): ContactRow {
     Empresa: c.company,
     Cargo: c.jobTitle,
     Email: c.email,
+    Ciudad: c.city || "",
+    Pais: c.phoneCountry || "",
+    Notas: c.notes || "",
+    Origen: c.origin || c.source || "",
+    Confianza: confianza,
   };
 }
 

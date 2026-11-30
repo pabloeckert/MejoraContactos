@@ -7,7 +7,7 @@ import { FileDropzone } from "@/components/FileDropzone";
 import { PreviewPanel } from "@/components/PreviewPanel";
 import { ProcessingPanel } from "@/components/ProcessingPanel";
 import { analytics } from "@/lib/analytics";
-import type { ParsedFile, UnifiedContact } from "@/types/contact";
+import type { GrayZoneCase, ParsedFile, UnifiedContact } from "@/types/contact";
 
 interface SimpleModeProps {
   onSwitchToAdvanced: () => void;
@@ -15,7 +15,8 @@ interface SimpleModeProps {
   files: ParsedFile[];
   onFilesAdded: (files: ParsedFile[]) => void;
   onRemoveFile: (id: string) => void;
-  onProcessingComplete: (contacts: UnifiedContact[]) => void;
+  onToggleFileTrust?: (id: string) => void;
+  onProcessingComplete: (contacts: UnifiedContact[], grayZoneCases?: GrayZoneCase[]) => void;
 }
 
 export function SimpleMode({
@@ -23,6 +24,7 @@ export function SimpleMode({
   files,
   onFilesAdded,
   onRemoveFile,
+  onToggleFileTrust,
   onProcessingComplete,
 }: SimpleModeProps) {
   const [step, setStep] = useState<"upload" | "preview" | "processing">("upload");
@@ -74,7 +76,12 @@ export function SimpleMode({
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <FileDropzone files={files} onFilesAdded={handleFilesAdded} onRemoveFile={onRemoveFile} />
+            <FileDropzone
+              files={files}
+              onFilesAdded={handleFilesAdded}
+              onRemoveFile={onRemoveFile}
+              onToggleFileTrust={onToggleFileTrust}
+            />
           </CardContent>
         </Card>
       )}
@@ -120,8 +127,8 @@ export function SimpleMode({
       {step === "processing" && files.length > 0 && (
         <ProcessingPanel
           files={files}
-          onProcessingComplete={(contacts) => {
-            onProcessingComplete(contacts);
+          onProcessingComplete={(contacts, grayZoneCases) => {
+            onProcessingComplete(contacts, grayZoneCases);
           }}
           onResetAll={handleReset}
         />

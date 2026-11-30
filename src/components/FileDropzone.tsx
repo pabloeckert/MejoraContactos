@@ -1,17 +1,18 @@
 import { useCallback, useRef, useState } from "react";
-import { Upload, FolderOpen, FileSpreadsheet, FileText, File, X } from "lucide-react";
+import { Upload, FolderOpen, FileSpreadsheet, FileText, File, X, ShieldCheck, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { parseFile } from "@/lib/parsers";
 import { handleError } from "@/lib/error-handler";
-import type { ParsedFile } from "@/types/contact";
+import type { FileTrustLevel, ParsedFile } from "@/types/contact";
 import { toast } from "sonner";
 
 interface FileDropzoneProps {
   files: ParsedFile[];
   onFilesAdded: (files: ParsedFile[]) => void;
   onRemoveFile: (id: string) => void;
+  onToggleFileTrust?: (id: string) => void;
 }
 
 function formatSize(bytes: number): string {
@@ -28,17 +29,21 @@ const typeIcons: Record<string, React.ReactNode> = {
 };
 
 const ACCEPTED_EXTENSIONS = [".csv", ".xlsx", ".xls", ".vcf", ".json", ".txt"];
+const IGNORED_OUTPUT_FILES_RE =
+  /^(~\$|eventos_\d{4}-\d{2}-\d{2}|eventos_whatsapp_\d{4}|contactos_\d{4}-\d{2}-\d{2}|informe_\d{4}-\d{2}-\d{2}|lista-maestra)/i;
 
 function filterValidFiles(fileList: FileList | File[]): File[] {
   return Array.from(fileList).filter((f) => {
+    if (IGNORED_OUTPUT_FILES_RE.test(f.name)) return false;
     const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
     return ACCEPTED_EXTENSIONS.includes(ext) && f.size > 0;
   });
 }
 
-export function FileDropzone({ files, onFilesAdded, onRemoveFile }: FileDropzoneProps) {
+export function FileDropzone({ files, onFilesAdded, onRemoveFile, onToggleFileTrust }: FileDropzoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [uploadTrustLevel, setUploadTrustLevel] = useState<FileTrustLevel>("record");
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = useCallback(
@@ -54,6 +59,7 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile }: FileDropzone
       for (const file of validFiles) {
         try {
           const result = await parseFile(file);
+          result.trustLevel = uploadTrustLevel;
           parsed.push(result);
           toast.success(`${file.name}: ${result.rows.length} filas cargadas`);
         } catch (err: unknown) {
@@ -71,7 +77,7 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile }: FileDropzone
       if (parsed.length > 0) onFilesAdded(parsed);
       setIsLoading(false);
     },
-    [onFilesAdded]
+    [onFilesAdded, uploadTrustLevel]
   );
 
   const onDrop = useCallback(
@@ -156,6 +162,35 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile }: FileDropzone
         onChange={handleFolderInput}
       />
 
+      {/* Selector de nivel de confianza para los próximos archivos */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
+        <div className="text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">Modo de carga:</span> elegí si los próximos archivos forman parte de tu Tabla Récord segura o son bases externas a validar.
+        </div>
+        <div className="flex gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={uploadTrustLevel === "record" ? "default" : "outline"}
+            className="h-7 text-xs gap-1"
+            onClick={() => setUploadTrustLevel("record")}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Base Segura (Tabla Récord)
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={uploadTrustLevel === "untrusted" ? "secondary" : "outline"}
+            className={`h-7 text-xs gap-1 ${uploadTrustLevel === "untrusted" ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40" : ""}`}
+            onClick={() => setUploadTrustLevel("untrusted")}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Base a Validar (Sucia)
+          </Button>
+        </div>
+      </div>
+
       <div
         onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
@@ -219,6 +254,18 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile }: FileDropzone
                   {typeIcons[f.type] || <File className="h-4 w-4" />}
                   <span className="truncate font-medium text-foreground">{f.name}</span>
                   <Badge variant="outline" className="text-xs shrink-0">{f.type}</Badge>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFileTrust?.(f.id)}
+                    title="Clic para alternar entre Tabla Récord y Base a Validar"
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium border shrink-0 transition-colors ${
+                      f.trustLevel === "untrusted"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                    } ${onToggleFileTrust ? "cursor-pointer" : "cursor-default"}`}
+                  >
+                    {f.trustLevel === "untrusted" ? "⚠️ A Validar" : "🔒 Tabla Récord"}
+                  </button>
                   <span className="text-xs text-muted-foreground shrink-0">{f.rows.length} filas · {formatSize(f.size)}</span>
                 </div>
                 <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => onRemoveFile(f.id)} aria-label={`Eliminar archivo ${f.name}`}>

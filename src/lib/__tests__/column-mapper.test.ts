@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { autoDetectMappings } from "@/lib/column-mapper";
+import { autoDetectMappings, cleanHeaderName } from "@/lib/column-mapper";
 
 describe("autoDetectMappings", () => {
   it("should detect Spanish column names", () => {
@@ -95,5 +95,31 @@ describe("autoDetectMappings", () => {
     expect(targets["Organization 1 - Name"]).toBe("company");
     expect(targets["Organization 1 - Title"]).toBe("jobTitle");
     expect(targets["Notes"]).toBe("notes");
+  });
+
+  it("cleans HTML tags and trailing separators from header names", () => {
+    expect(cleanHeaderName("Nombre<br><sub>First Name</sub>")).toBe("Nombre");
+    expect(cleanHeaderName("  <span>Teléfono</span> ; ")).toBe("Teléfono");
+  });
+
+  it("detects real-world Spanish CRM headers and allows multiple targets when enabled", () => {
+    const cols = [
+      "Nombre<br><sub>Name</sub>",
+      "Apellidos",
+      "E-mail del usuario",
+      "Teléfono celular",
+      "Combinado whatsapp",
+      "Compañia",
+      "Rol/Cargo/Posición",
+    ];
+    const mappings = autoDetectMappings(cols, true);
+    const targets = Object.fromEntries(mappings.map(m => [m.source, m.target]));
+    expect(targets["Nombre<br><sub>Name</sub>"]).toBe("firstName");
+    expect(targets["Apellidos"]).toBe("lastName");
+    expect(targets["E-mail del usuario"]).toBe("email");
+    expect(targets["Teléfono celular"]).toBe("whatsapp");
+    expect(targets["Combinado whatsapp"]).toBe("whatsapp");
+    expect(targets["Compañia"]).toBe("company");
+    expect(targets["Rol/Cargo/Posición"]).toBe("jobTitle");
   });
 });

@@ -23,9 +23,26 @@ describe("exportCSV", () => {
   it("should generate CSV with headers", () => {
     const csv = exportCSV([makeContact()]);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("Nombre,Apellido,WhatsApp,Empresa,Cargo,Email");
+    expect(lines[0]).toBe("Nombre,Apellido,WhatsApp,Empresa,Cargo,Email,Ciudad,Pais,Notas,Origen,Confianza");
     expect(lines[1]).toContain("Juan");
     expect(lines[1]).toContain("García");
+  });
+
+  it("should export enriched fields and trust level", () => {
+    const csv = exportCSV([
+      makeContact({
+        city: "Posadas",
+        phoneCountry: "AR",
+        notes: "VIP",
+        origin: "evento.xlsx",
+        validatedByRecord: true,
+      }),
+    ]);
+    expect(csv).toContain("Posadas");
+    expect(csv).toContain("AR");
+    expect(csv).toContain("VIP");
+    expect(csv).toContain("evento.xlsx");
+    expect(csv).toContain("Validado por Record");
   });
 
   it("should escape commas in values", () => {

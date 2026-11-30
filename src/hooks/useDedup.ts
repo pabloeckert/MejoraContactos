@@ -1,9 +1,10 @@
 /**
- * useDedup — Deduplication logic using Web Workers for large datasets.
- * Extracted from useContactProcessing for separation of concerns.
+ * useDedup — Deduplication logic using Web Workers for large datasets
+ * with mutual field enrichment for surviving contacts.
  */
 
 import { useCallback } from "react";
+import { enrichContactRecord } from "@/lib/dedup";
 import { runDedupInWorker } from "@/workers/useWorkerPipeline";
 import type { UnifiedContact, ProcessingLog } from "@/types/contact";
 
@@ -11,40 +12,44 @@ interface UseDedupOptions {
   addLog: (type: ProcessingLog["type"], message: string) => void;
 }
 
-/**
- * Hook that provides deduplication functions.
- * Uses Web Workers for datasets > 10K records, inline for smaller ones.
- */
 export function useDedup(options: UseDedupOptions) {
   const { addLog } = options;
 
-  /**
-   * Deduplicate contacts using hash index O(n).
-   * Marks duplicates with isDuplicate, duplicateOf, and confidence fields.
-   */
-  const deduplicate = useCallback(async (contacts: UnifiedContact[]): Promise<UnifiedContact[]> => {
-    addLog("info", "Detectando duplicados con índice hash O(n)...");
-    const result: UnifiedContact[] = [];
+  const deduplicate = useCallback(
+    async (contacts: UnifiedContact[]): Promise<UnifiedContact[]> => {
+      addLog("info", "Detectando duplicados con índice hash O(n)...");
+      const result: UnifiedContact[] = [];
+      const byId = new Map<string, UnifiedContact>();
+      for (const c of contacts) byId.set(c.id, c);
 
-    const dedupResults = await runDedupInWorker(
-      // Worker only reads string fields; cast is safe because worker ignores non-string properties
-      contacts as unknown as Record<string, string>[],
-      (processed, total) => {
-        if (processed % 10000 === 0) addLog("info", `🔍 Dedup: ${processed.toLocaleString()}/${total.toLocaleString()}`);
+      const dedupResults = await runDedupInWorker(
+        contacts as unknown as Record<string, string>[],
+        (processed, total) => {
+          if (processed % 10000 === 0) addLog("info", `Dedup: ${processed.toLocaleString()}/${total.toLocaleString()}`);
+        }
+      );
+
+      for (let i = 0; i < contacts.length; i++) {
+        const contact = contacts[i];
+        const dedupResult = dedupResults[i];
+        contact.isDuplicate = dedupResult.isDuplicate;
+        contact.duplicateOf = dedupResult.duplicateOf;
+        contact.confidence = dedupResult.confidence;
+        if (dedupResult.isDuplicate && dedupResult.duplicateOf) {
+          const master = byId.get(dedupResult.duplicateOf);
+          // Solo enriquecer automáticamente cuando ambos registros provienen de bases seguras (Tabla Récord).
+          // Si el entrante es "untrusted", el usuario decidirá en el panel de Zona Gris.
+          if (master && master.trustLevel !== "untrusted" && contact.trustLevel !== "untrusted") {
+            enrichContactRecord(master, contact);
+          }
+        }
+        result.push(contact);
       }
-    );
 
-    for (let i = 0; i < contacts.length; i++) {
-      const contact = contacts[i];
-      const dedupResult = dedupResults[i];
-      contact.isDuplicate = dedupResult.isDuplicate;
-      contact.duplicateOf = dedupResult.duplicateOf;
-      contact.confidence = dedupResult.confidence;
-      result.push(contact);
-    }
-
-    return result;
-  }, [addLog]);
+      return result;
+    },
+    [addLog]
+  );
 
   return { deduplicate };
 }

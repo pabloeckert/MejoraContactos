@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DedupIndex } from "@/lib/dedup";
+import { DedupIndex, canonicalPhoneDedupKey, enrichContactRecord } from "@/lib/dedup";
 
 describe("DedupIndex", () => {
   it("should detect exact email duplicates", () => {
@@ -102,5 +102,74 @@ describe("DedupIndex", () => {
     const result = index.add({ id: "2", firstName: "Pedro", lastName: "Martínez", email: "pedro@test.com", whatsapp: "+5491155551234" });
     expect(result.isDuplicate).toBe(true);
     expect(result.confidence).toBe(95);
+  });
+
+  it("matches canonical phone key between local 10-digit and +549 E.164", () => {
+    expect(canonicalPhoneDedupKey("3751505425")).toBe("3751505425");
+    expect(canonicalPhoneDedupKey("+5493751505425")).toBe("3751505425");
+    const index = new DedupIndex();
+    index.add({ id: "1", firstName: "", lastName: "", email: "", whatsapp: "3751505425" });
+    const result = index.add({ id: "2", firstName: "María", lastName: "Silva", email: "maria@empresa.com", whatsapp: "+5493751505425" });
+    expect(result.isDuplicate).toBe(true);
+    expect(result.duplicateOf).toBe("1");
+  });
+
+  it("enriches a phone-only master with data from a richer duplicate via registerDuplicate", () => {
+    const index = new DedupIndex();
+    const master = {
+      id: "1",
+      firstName: "",
+      lastName: "",
+      email: "",
+      whatsapp: "+5493751505425",
+      company: "",
+      jobTitle: "",
+      city: "",
+      notes: "campana.txt",
+    };
+    index.add(master);
+
+    const richDuplicate = {
+      id: "2",
+      firstName: "Carlos",
+      lastName: "Gómez",
+      email: "carlos@acme.com",
+      whatsapp: "3751505425",
+      company: "ACME",
+      jobTitle: "Director",
+      city: "Posadas",
+      notes: "evento.xlsx",
+    };
+    const res = index.add(richDuplicate);
+    expect(res.isDuplicate).toBe(true);
+    expect(res.duplicateOf).toBe("1");
+    expect(master.firstName).toBe("Carlos");
+    expect(master.lastName).toBe("Gómez");
+    expect(master.email).toBe("carlos@acme.com");
+    expect(master.company).toBe("ACME");
+    expect(master.jobTitle).toBe("Director");
+    expect(master.city).toBe("Posadas");
+    expect(master.notes).toBe("campana.txt");
+
+    // Newly enriched email must now be indexed for future duplicates
+    const emailDup = index.add({
+      id: "3",
+      firstName: "Carlos",
+      lastName: "Gómez",
+      email: "carlos@acme.com",
+      whatsapp: "",
+    });
+    expect(emailDup.isDuplicate).toBe(true);
+    expect(emailDup.duplicateOf).toBe("1");
+  });
+
+  it("enrichContactRecord does not overwrite existing non-empty fields", () => {
+    const target = { id: "1", firstName: "Ana", lastName: "", email: "ana@a.com", whatsapp: "" };
+    const source = { id: "2", firstName: "Otro", lastName: "Pérez", email: "otro@b.com", whatsapp: "", company: "Beta" };
+    enrichContactRecord(target, source);
+    expect(target.firstName).toBe("Ana");
+    expect(target.lastName).toBe("Pérez");
+    expect(target.email).toBe("ana@a.com");
+    expect((target as { company?: string }).company).toBe("Beta");
   });
 });

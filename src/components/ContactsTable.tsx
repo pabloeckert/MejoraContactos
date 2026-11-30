@@ -133,6 +133,13 @@ export const ContactsTable = memo(function ContactsTable({ contacts, onUpdateCon
                       <span className="truncate font-medium flex items-center gap-1">
                         <FieldIcon validation={validation.validations[0]} />
                         {c.firstName}
+                        {c.validatedByRecord ? (
+                          <span title="Validado contra Tabla Récord" className="text-[10px] shrink-0">✅</span>
+                        ) : c.trustLevel === "untrusted" ? (
+                          <span title="Base a validar (nuevo)" className="text-[10px] shrink-0">⚠️</span>
+                        ) : (
+                          <span title="Tabla Récord" className="text-[10px] shrink-0">🔒</span>
+                        )}
                         {c.aiCleaned && <Sparkles className="h-3 w-3 text-blue-500 shrink-0" />}
                       </span>
                       <span className="truncate flex items-center gap-1">

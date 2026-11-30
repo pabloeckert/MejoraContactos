@@ -10,12 +10,15 @@ import { autoDetectMappings } from "@/lib/column-mapper";
 import { runRuleCleanInWorker } from "@/workers/useWorkerPipeline";
 import { useDedup } from "./useDedup";
 import { scoreRelevance, getSegment } from "@/lib/relevance-scorer";
-import { validatePhone } from "@/lib/phone-validator";
+import { getCanonicalPhoneKey, inferCountryFromHints, validatePhone } from "@/lib/phone-validator";
+import { sortContactsByTrust, detectGrayZoneCases } from "@/lib/gray-zone";
 import type { CountryCode } from "libphonenumber-js";
 import type {
   ParsedFile,
   ColumnMapping,
   ContactField,
+  FileTrustLevel,
+  GrayZoneCase,
   UnifiedContact,
   ProcessingStats,
   ProcessingLog,
@@ -135,7 +138,7 @@ export function useContactProcessing(files: ParsedFile[]) {
 
   if (files.length > 0 && state.mappings.length === 0 && !mappedRef.current) {
     mappedRef.current = true;
-    const detected = autoDetectMappings(allColumns);
+    const detected = autoDetectMappings(allColumns, true);
     dispatch({ type: "SET_MAPPINGS", payload: detected });
     const mapped = detected.filter((m) => m.target !== "ignore").length;
     addLog("info", `${mapped}/${allColumns.length} columnas mapeadas automáticamente`);
@@ -146,7 +149,10 @@ export function useContactProcessing(files: ParsedFile[]) {
   }, []);
 
   const startProcessing = useCallback(
-    async (onComplete: (contacts: UnifiedContact[]) => void) => {
+    async (
+      onComplete: (contacts: UnifiedContact[], grayZoneCases?: GrayZoneCase[]) => void,
+      options?: { useAccumulatedRecord?: boolean }
+    ) => {
       stopRef.current = false;
       pauseRef.current = false;
       const totalRows = allRowsRef.current.length;
@@ -168,10 +174,20 @@ export function useContactProcessing(files: ParsedFile[]) {
       });
       addLog("info", `Iniciando procesamiento local de ${totalRows} filas...`);
 
+      let existingRecordContacts: UnifiedContact[] = [];
       try {
         const existingContacts = await getAllContacts();
         if (existingContacts.length > 0) {
           await saveHistorySnapshot("clean", `Pre-limpieza (${existingContacts.length} contactos)`, existingContacts);
+          if (options?.useAccumulatedRecord) {
+            existingRecordContacts = existingContacts.map((c) => ({
+              ...c,
+              isDuplicate: false,
+              duplicateOf: undefined,
+              trustLevel: "record" as const,
+            }));
+            addLog("info", `Tabla Récord previa cargada: ${existingRecordContacts.length} contactos seguros como referencia`);
+          }
         }
       } catch (err) {
         addLog("warning", `No se pudo guardar snapshot: ${err}`);
@@ -179,8 +195,11 @@ export function useContactProcessing(files: ParsedFile[]) {
 
       const rawContacts: Partial<UnifiedContact>[] = [];
       const activeMappings = state.mappings.filter((m) => m.target !== "ignore");
-      const rowSourceMap = new WeakMap<Record<string, string>, string>();
-      for (const f of files) for (const row of f.rows) rowSourceMap.set(row, f.name);
+      const rowSourceMap = new WeakMap<Record<string, string>, { name: string; trustLevel: FileTrustLevel }>();
+      for (const f of files) {
+        const trustLevel: FileTrustLevel = f.trustLevel || "record";
+        for (const row of f.rows) rowSourceMap.set(row, { name: f.name, trustLevel });
+      }
 
       for (let i = 0; i < allRowsRef.current.length; i++) {
         if (stopRef.current) {
@@ -190,15 +209,20 @@ export function useContactProcessing(files: ParsedFile[]) {
         while (pauseRef.current) await new Promise((r) => setTimeout(r, 100));
 
         const row = allRowsRef.current[i];
+        const meta = rowSourceMap.get(row);
         const contact: Partial<UnifiedContact> = {
           id: crypto.randomUUID(),
-          source: rowSourceMap.get(row) || "unknown",
+          source: meta?.name || "unknown",
+          trustLevel: meta?.trustLevel || "record",
           aiCleaned: false,
         };
         for (const mapping of activeMappings) {
           const rawVal = row[mapping.source];
-          (contact as Record<string, string>)[mapping.target] =
-            typeof rawVal === "string" ? rawVal.trim() : String(rawVal ?? "");
+          const strVal = typeof rawVal === "string" ? rawVal.trim() : String(rawVal ?? "").trim();
+          const current = (contact as Record<string, string>)[mapping.target];
+          if (!current && strVal) {
+            (contact as Record<string, string>)[mapping.target] = strVal;
+          }
         }
         contact.firstName = contact.firstName || "";
         contact.lastName = contact.lastName || "";
@@ -206,7 +230,10 @@ export function useContactProcessing(files: ParsedFile[]) {
         contact.company = contact.company || "";
         contact.jobTitle = contact.jobTitle || "";
         contact.email = contact.email || "";
-        if (!contact.firstName && !contact.lastName && !contact.email && !contact.whatsapp) continue;
+        contact.city = contact.city || "";
+        contact.notes = contact.notes || "";
+        contact.origin = contact.origin || "";
+        if (!contact.email && !contact.whatsapp) continue;
         rawContacts.push(contact);
 
         if (i % 500 === 0 || i === allRowsRef.current.length - 1) {
@@ -245,18 +272,72 @@ export function useContactProcessing(files: ParsedFile[]) {
 
       const country = (state.defaultCountry || "AR") as CountryCode;
       const typedContacts = rawContacts as UnifiedContact[];
+      const allForHints = [...existingRecordContacts, ...typedContacts];
+
+      // Aprendizaje cruzado: si un número aparece con código de país o pistas geográficas en otra fila/archivo
+      // (incluyendo la Tabla Récord previa), propagar esa pista hacia las filas donde vino suelto sin prefijo.
+      const phoneCountryHints = new Map<string, CountryCode>();
+      const phoneE164Hints = new Map<string, string>();
+      for (const c of allForHints) {
+        if (!c.whatsapp) continue;
+        const key = getCanonicalPhoneKey(c.whatsapp);
+        if (!key) continue;
+        const rowHints = {
+          email: c.email,
+          city: c.city,
+          name: `${c.firstName} ${c.lastName}`.trim(),
+          notes: c.notes,
+        };
+        const inferred = inferCountryFromHints(rowHints);
+        if (inferred && !phoneCountryHints.has(key)) {
+          phoneCountryHints.set(key, inferred);
+        }
+        if (c.whatsapp.trim().startsWith("+")) {
+          const v = validatePhone(c.whatsapp, country, rowHints);
+          if (v.isValid && v.e164) {
+            phoneE164Hints.set(key, v.e164);
+            if (v.country && !phoneCountryHints.has(key)) {
+              phoneCountryHints.set(key, v.country as CountryCode);
+            }
+          }
+        }
+      }
+
+      const validContacts: UnifiedContact[] = [];
       for (const c of typedContacts) {
         if (c.whatsapp) {
-          const phoneRes = validatePhone(c.whatsapp, country);
-          if (phoneRes.e164) c.whatsapp = phoneRes.e164;
+          const key = getCanonicalPhoneKey(c.whatsapp);
+          const knownE164 = !c.whatsapp.trim().startsWith("+") && key ? phoneE164Hints.get(key) : undefined;
+          if (knownE164) {
+            c.whatsapp = knownE164;
+            c.phoneValid = true;
+            c.phoneCountry = phoneCountryHints.get(key) || "";
+          } else {
+            const hintedCountry = (key ? phoneCountryHints.get(key) : undefined) || country;
+            const phoneRes = validatePhone(c.whatsapp, hintedCountry, {
+              email: c.email,
+              city: c.city,
+              name: `${c.firstName} ${c.lastName}`.trim(),
+              notes: c.notes,
+            });
+            c.phoneValid = phoneRes.isValid;
+            c.phoneCountry = phoneRes.country;
+            if (phoneRes.isValid && phoneRes.e164) c.whatsapp = phoneRes.e164;
+          }
+        }
+        if (c.whatsapp || c.email) {
+          validContacts.push(c);
         }
       }
       dispatch({ type: "UPDATE_PIPELINE", payload: { validation: "done", dedup: "active" } });
 
-      const dedupedContacts = await deduplicate(typedContacts);
+      // Garantizar que las bases seguras (Tabla Récord) entren siempre primero al índice de deduplicación
+      const orderedContacts = sortContactsByTrust([...existingRecordContacts, ...validContacts]);
+      const dedupedContacts = await deduplicate(orderedContacts);
+      const { contacts: grayCheckedContacts, cases: grayZoneCases } = detectGrayZoneCases(dedupedContacts);
       dispatch({ type: "UPDATE_PIPELINE", payload: { dedup: "done" } });
 
-      const contacts = dedupedContacts.map((c) => {
+      const contacts = grayCheckedContacts.map((c) => {
         const score = scoreRelevance(c);
         return { ...c, relevanceScore: score, segment: getSegment(score), needsAIScoring: false };
       });
@@ -277,9 +358,12 @@ export function useContactProcessing(files: ParsedFile[]) {
           status: "done",
         },
       });
-      addLog("success", `Completado: ${unique.length} únicos, ${dupes.length} duplicados`);
+      addLog(
+        "success",
+        `Completado: ${unique.length} únicos, ${dupes.length} duplicados${grayZoneCases.length > 0 ? `, ${grayZoneCases.length} casos en zona gris` : ""}`
+      );
       toast.success(`Procesamiento completado: ${unique.length} contactos únicos`);
-      onComplete(contacts);
+      onComplete(contacts, grayZoneCases);
     },
     [files, state.mappings, state.defaultCountry, addLog, deduplicate]
   );

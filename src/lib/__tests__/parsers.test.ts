@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { parseCSV, parseVCF, parseJSON, parseFile } from "@/lib/parsers";
+import { parseCSV, parseVCF, parseJSON, parseFile, parseExcel } from "@/lib/parsers";
+import { parseTxt } from "@/lib/txt-parser";
+import * as XLSX from "xlsx";
 
 // Helper to create a File from text
 function makeFile(content: string, name: string): File {
@@ -232,5 +234,85 @@ describe("parseJSON — extended coverage", () => {
     const json = JSON.stringify([{ name: "Juan", tags: ["dev", "admin"] }]);
     const result = await parseJSON(makeFile(json, "array.json"));
     expect(typeof result.rows[0]["tags"]).toBe("string");
+  });
+});
+
+describe("parseTxt — campaign & messy files", () => {
+  it("parses headerless WhatsApp campaign lines and skips Sent/Pending tokens", async () => {
+    const txt = [
+      "5493765391323,Juan Perez,Sent",
+      "5493764112233,,Pending",
+      "549 3764556677",
+    ].join("\n");
+    const result = await parseTxt(makeFile(txt, "Enviar.txt"));
+    expect(result.rows).toHaveLength(3);
+    expect(result.rows[0]["Phone"]).toBe("5493765391323");
+    expect(result.rows[0]["First Name"]).toBe("Juan Perez");
+    expect(result.rows[1]["First Name"]).toBeUndefined();
+    expect(result.rows[2]["Phone"]).toBe("549 3764556677");
+  });
+
+  it("ignores HTML/CSS/JS templates with [[firstname]] placeholders", async () => {
+    const htmlTemplate = "<div>Hola [[firstname]]</div>\n<script>console.log('x')</script>";
+    const result = await parseTxt(makeFile(htmlTemplate, "plantilla.txt"));
+    expect(result.rows).toHaveLength(0);
+  });
+});
+
+describe("parseCSV — encoding & headerless fallback", () => {
+  it("decodes Windows-1252 accented headers without mojibake", async () => {
+    // "Nombre;Teléfono\nJosé;3764112233" in Windows-1252 (ó = 0xF3, é = 0xE9)
+    const bytes = new Uint8Array([
+      0x4e, 0x6f, 0x6d, 0x62, 0x72, 0x65, 0x3b, // Nombre;
+      0x54, 0x65, 0x6c, 0xe9, 0x66, 0x6f, 0x6e, 0x6f, 0x0a, // Teléfono\n
+      0x4a, 0x6f, 0x73, 0xe9, 0x3b, // José;
+      0x33, 0x37, 0x36, 0x34, 0x31, 0x31, 0x32, 0x32, 0x33, 0x33,
+    ]);
+    const file = new File([bytes], "win1252.csv", { type: "text/csv" });
+    const result = await parseCSV(file);
+    expect(result.columns).toContain("Teléfono");
+    expect(result.rows[0]["Nombre"]).toBe("José");
+  });
+
+  it("parses headerless CSV with split 549,number columns", async () => {
+    const csv = "549,3765391323\n549,3764112233";
+    const result = await parseCSV(makeFile(csv, "headerless.csv"));
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]["Phone"]).toBe("+5493765391323");
+    expect(result.rows[1]["Phone"]).toBe("+5493764112233");
+  });
+});
+
+describe("parseExcel — multi-sheet & offset headers", () => {
+  it("reads multiple sheets, detects non-row-1 headers, and skips Descartes sheet", async () => {
+    const wb = XLSX.utils.book_new();
+    const wsMain = XLSX.utils.aoa_to_sheet([
+      ["EVENTO EMPLEAR 2023"],
+      ["Fecha: 30/05"],
+      ["Nombre", "Apellido", "Teléfono", "Email"],
+      ["Ana", "Gómez", "3764112233", "ana@test.com"],
+    ]);
+    const wsExtra = XLSX.utils.aoa_to_sheet([
+      ["Nombre", "Teléfono"],
+      ["Luis", "3764998877"],
+    ]);
+    const wsIgnored = XLSX.utils.aoa_to_sheet([
+      ["Nombre", "Teléfono"],
+      ["NoIncluir", "1111111111"],
+    ]);
+    XLSX.utils.book_append_sheet(wb, wsMain, "Asistentes");
+    XLSX.utils.book_append_sheet(wb, wsExtra, "Prensa");
+    XLSX.utils.book_append_sheet(wb, wsIgnored, "Descartes");
+
+    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+    const file = new File([buf], "multi.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    const result = await parseExcel(file);
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]["Nombre"]).toBe("Ana");
+    expect(result.rows[1]["Nombre"]).toBe("Luis");
+    expect(result.rows.some(r => r["Nombre"] === "NoIncluir")).toBe(false);
   });
 });

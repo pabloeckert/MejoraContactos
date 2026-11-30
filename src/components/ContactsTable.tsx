@@ -46,7 +46,7 @@ export const ContactsTable = memo(function ContactsTable({ contacts, onUpdateCon
   const virtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 48,
+    estimateSize: () => 56,
     overscan: 20,
   });
 
@@ -116,7 +116,7 @@ export const ContactsTable = memo(function ContactsTable({ contacts, onUpdateCon
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <div className="flex justify-center">
-                            <span className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[10px] font-bold ${scoreStyle.bg} ${scoreStyle.text} ${validation.needsReview ? "ring-2 ring-red-300" : ""}`}>
+                            <span className={`inline-flex items-center justify-center h-7 w-7 rounded-full text-xs font-bold ${scoreStyle.bg} ${scoreStyle.text} ${validation.needsReview ? "ring-2 ring-red-300" : ""}`}>
                               {validation.overallScore}
                             </span>
                           </div>

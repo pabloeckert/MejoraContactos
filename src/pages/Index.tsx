@@ -15,7 +15,7 @@ import { GrayZonePanel } from "@/components/GrayZonePanel";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { analytics } from "@/lib/analytics";
 import { applyGrayZoneDecision, applyBulkGrayZoneDecision } from "@/lib/gray-zone";
-import { saveContacts, updateContact, deleteContact, clearContacts, saveHistorySnapshot } from "@/lib/db";
+import { saveContacts, updateContact, deleteContact, clearContacts, saveHistorySnapshot, resetAllDatabases } from "@/lib/db";
 import { handleError } from "@/lib/error-handler";
 import type { GrayZoneCase, GrayZoneCategory, GrayZoneDecision, ParsedFile, UnifiedContact } from "@/types/contact";
 import { Upload, Zap, Users, Download, BarChart3, Settings, Moon, Sun, Sparkles, Settings2, Globe } from "lucide-react";
@@ -29,6 +29,7 @@ analytics.pageView();
 
 const ONBOARDING_KEY = "__mc_onboarded__";
 const MODE_KEY = "__mc_simple_mode__";
+const CLEAN_SLATE_KEY = "__mc_reset_v4__";
 
 const TABS = ["import", "process", "results", "export", "dashboard", "settings"] as const;
 
@@ -55,6 +56,16 @@ const Index = () => {
   useEffect(() => {
     localStorage.setItem(MODE_KEY, String(simpleMode));
   }, [simpleMode]);
+
+  useEffect(() => {
+    if (!localStorage.getItem(CLEAN_SLATE_KEY)) {
+      resetAllDatabases()
+        .then(() => {
+          localStorage.setItem(CLEAN_SLATE_KEY, "done");
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -213,17 +224,13 @@ const Index = () => {
   }, []);
 
   const handleResetAll = useCallback(async () => {
-    // Save snapshot before resetting
-    if (contacts.length > 0) {
-      await saveHistorySnapshot("clean", "Reinicio completo", contacts);
-    }
     setFiles([]);
     setContacts([]);
     setGrayZoneCases([]);
-    await clearContacts();
+    await resetAllDatabases();
     setActiveTab("import");
-    toast.success("Todo reiniciado");
-  }, [contacts]);
+    toast.success("Bases limpiadas y todo reiniciado a cero");
+  }, []);
 
   const handleRestoreFromHistory = useCallback((restored: unknown[]) => {
     setContacts(restored as UnifiedContact[]);

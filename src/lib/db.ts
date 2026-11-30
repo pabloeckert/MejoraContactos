@@ -2,7 +2,7 @@ import { openDB, type IDBPDatabase } from "idb";
 import type { UnifiedContact } from "@/types/contact";
 
 const DB_NAME = "mejoraapp";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const CURSOR_BATCH_SIZE = 5000;
 
 export interface HistoryEntry {
@@ -29,11 +29,12 @@ async function getDB() {
       store.createIndex("whatsapp", "whatsapp", { unique: false });
       store.createIndex("source", "source", { unique: false });
 
-      // History store (v3)
-      if (!db.objectStoreNames.contains("history")) {
-        const histStore = db.createObjectStore("history", { keyPath: "id" });
-        histStore.createIndex("timestamp", "timestamp", { unique: false });
+      // History store (v4: reset limpio de contacts e history)
+      if (db.objectStoreNames.contains("history")) {
+        db.deleteObjectStore("history");
       }
+      const histStore = db.createObjectStore("history", { keyPath: "id" });
+      histStore.createIndex("timestamp", "timestamp", { unique: false });
     },
   });
   return dbInstance;
@@ -259,4 +260,12 @@ export async function deleteHistoryEntry(historyId: string) {
 export async function clearHistory() {
   const db = await getDB();
   await db.clear("history");
+}
+
+/**
+ * Reset completo de todas las bases locales (contactos + historial).
+ */
+export async function resetAllDatabases() {
+  await clearContacts();
+  await clearHistory();
 }

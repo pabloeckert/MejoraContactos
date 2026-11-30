@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = process.env.CI ? 4173 : 8080;
+const PORT = process.env.CI ? 4173 : 5175;
 const BASE_URL = `http://localhost:${PORT}`;
 
 export default defineConfig({
@@ -21,7 +21,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], channel: "chrome" },
     },
   ],
 

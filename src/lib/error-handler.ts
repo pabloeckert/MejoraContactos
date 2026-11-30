@@ -79,7 +79,7 @@ export function handleError(
       console.warn(`[${context.component}:${context.action}]`, err.message, enrichedExtra);
     }
   } else {
-    // Capture to error-reporter (webhook, Supabase, sessionStorage)
+    // Capture to local error-reporter (sessionStorage)
     captureError(err, {
       component: context.component,
       action: context.action,

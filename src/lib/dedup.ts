@@ -88,6 +88,7 @@ export interface ContactForDedup {
   city?: string;
   notes?: string;
   origin?: string;
+  trustLevel?: "record" | "untrusted";
 }
 
 export function enrichContactRecord<T extends ContactForDedup>(master: T, duplicate: T): void {
@@ -115,7 +116,7 @@ export class DedupIndex {
 
   private registerDuplicate(existingId: string, contact: ContactForDedup, confidence: number): DedupResult {
     const existing = this.contactMap.get(existingId);
-    if (existing) {
+    if (existing && existing.trustLevel !== "untrusted" && contact.trustLevel !== "untrusted") {
       enrichContactRecord(existing, contact);
       if (existing.email) {
         const em = normalize(existing.email);

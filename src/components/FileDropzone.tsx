@@ -44,6 +44,7 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile, onToggleFileTr
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [uploadTrustLevel, setUploadTrustLevel] = useState<FileTrustLevel>("record");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = useCallback(
@@ -150,7 +151,15 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile, onToggleFileTr
 
   return (
     <div className="space-y-4">
-      {/* Hidden folder input */}
+      {/* Hidden file & folder inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="hidden"
+        accept=".csv,.xlsx,.xls,.vcf,.json,.txt"
+        multiple
+        onChange={handleFolderInput}
+      />
       <input
         ref={folderInputRef}
         type="file"
@@ -216,11 +225,7 @@ export function FileDropzone({ files, onFilesAdded, onRemoveFile, onToggleFileTr
             size="sm"
             onClick={(e) => {
               e.stopPropagation();
-              const input = document.createElement("input");
-              input.type = "file"; input.multiple = true;
-              input.accept = ".csv,.xlsx,.xls,.vcf,.json,.txt";
-              input.onchange = (ev) => { const t = ev.target as HTMLInputElement; if (t.files) handleFiles(t.files); };
-              input.click();
+              fileInputRef.current?.click();
             }}
             aria-label="Seleccionar archivos para cargar"
           >

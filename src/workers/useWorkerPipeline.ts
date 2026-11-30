@@ -82,7 +82,19 @@ export function runDedupInWorker(
     return import("@/lib/dedup").then(({ DedupIndex }) => {
       const index = new DedupIndex();
       return contacts.map((c) =>
-        index.add({ id: c.id || "", firstName: c.firstName || "", lastName: c.lastName || "", email: c.email || "", whatsapp: c.whatsapp || "" })
+        index.add({
+          id: c.id || "",
+          firstName: c.firstName || "",
+          lastName: c.lastName || "",
+          email: c.email || "",
+          whatsapp: c.whatsapp || "",
+          company: c.company || "",
+          jobTitle: c.jobTitle || "",
+          city: c.city || "",
+          notes: c.notes || "",
+          origin: c.origin || "",
+          trustLevel: c.trustLevel === "untrusted" ? "untrusted" : "record",
+        })
       );
     });
   }
@@ -93,7 +105,19 @@ export function runDedupInWorker(
       import("@/lib/dedup").then(({ DedupIndex }) => {
         const index = new DedupIndex();
         resolve(contacts.map((c) =>
-          index.add({ id: c.id || "", firstName: c.firstName || "", lastName: c.lastName || "", email: c.email || "", whatsapp: c.whatsapp || "" })
+          index.add({
+            id: c.id || "",
+            firstName: c.firstName || "",
+            lastName: c.lastName || "",
+            email: c.email || "",
+            whatsapp: c.whatsapp || "",
+            company: c.company || "",
+            jobTitle: c.jobTitle || "",
+            city: c.city || "",
+            notes: c.notes || "",
+            origin: c.origin || "",
+            trustLevel: c.trustLevel === "untrusted" ? "untrusted" : "record",
+          })
         ));
       });
       return;

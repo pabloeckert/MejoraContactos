@@ -18,7 +18,7 @@ const App = () => (
   <ErrorBoundary>
     <I18nProvider>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+      <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
         <TooltipProvider>
           <Sonner />
           <BrowserRouter basename={routerBasename}>

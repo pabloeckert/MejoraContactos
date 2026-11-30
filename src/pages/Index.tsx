@@ -59,13 +59,14 @@ const Index = () => {
 
   useEffect(() => {
     if (!localStorage.getItem(CLEAN_SLATE_KEY)) {
+      setTheme("light");
       resetAllDatabases()
         .then(() => {
           localStorage.setItem(CLEAN_SLATE_KEY, "done");
         })
         .catch(() => {});
     }
-  }, []);
+  }, [setTheme]);
 
   // Keyboard shortcuts
   useEffect(() => {

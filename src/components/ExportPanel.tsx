@@ -1,8 +1,10 @@
-import { memo } from "react";
-import { Download, FileSpreadsheet, FileText, File, BarChart3 } from "lucide-react";
+import { memo, useState } from "react";
+import { Download, FileSpreadsheet, FileText, File, BarChart3, FolderOpen } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { exportCSV, exportExcel, exportVCF, exportJSON, generateHTMLReport, downloadFile } from "@/lib/export-utils";
 import { analytics } from "@/lib/analytics";
 import type { UnifiedContact } from "@/types/contact";
@@ -15,6 +17,9 @@ interface ExportPanelProps {
 export const ExportPanel = memo(function ExportPanel({ contacts }: ExportPanelProps) {
   const clean = contacts.filter((c) => !c.isDuplicate);
   const discarded = contacts.filter((c) => c.isDuplicate);
+  const [fileBaseName, setFileBaseName] = useState(
+    () => `contactos_${new Date().toISOString().slice(0, 10)}`
+  );
 
   const handleExport = async (format: "csv" | "excel" | "vcf" | "json" | "report") => {
     if (clean.length === 0) {
@@ -22,29 +27,42 @@ export const ExportPanel = memo(function ExportPanel({ contacts }: ExportPanelPr
       return;
     }
     const timestamp = new Date().toISOString().slice(0, 10);
+    const safeBase = fileBaseName.trim().replace(/[\\/:*?"<>|]/g, "_") || `contactos_${timestamp}`;
+    let saved: unknown = true;
+
     switch (format) {
       case "csv": {
-        downloadFile(exportCSV(clean), `contactos_${timestamp}.csv`, "text/csv;charset=utf-8");
+        saved = await downloadFile(exportCSV(clean), `${safeBase}.csv`, "text/csv;charset=utf-8");
         break;
       }
       case "excel": {
         const data = await exportExcel(clean, discarded);
-        downloadFile(data, `contactos_${timestamp}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        saved = await downloadFile(
+          data,
+          `${safeBase}.xlsx`,
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
         break;
       }
       case "vcf": {
-        downloadFile(exportVCF(clean), `contactos_${timestamp}.vcf`, "text/vcard");
+        saved = await downloadFile(exportVCF(clean), `${safeBase}.vcf`, "text/vcard");
         break;
       }
       case "json": {
-        downloadFile(exportJSON(clean), `contactos_${timestamp}.json`, "application/json");
+        saved = await downloadFile(exportJSON(clean), `${safeBase}.json`, "application/json");
         break;
       }
       case "report": {
-        downloadFile(generateHTMLReport(contacts), `informe_${timestamp}.html`, "text/html");
+        saved = await downloadFile(generateHTMLReport(contacts), `informe_${timestamp}.html`, "text/html");
         break;
       }
     }
+
+    if (saved === false) {
+      toast.info("Exportación cancelada");
+      return;
+    }
+
     const labels = { csv: "CSV", excel: "Excel", vcf: "VCF", json: "JSON", report: "Informe HTML" };
     analytics.exportCompleted(format, clean.length);
     toast.success(`Exportado ${clean.length} contactos en formato ${labels[format]}`);
@@ -58,11 +76,28 @@ export const ExportPanel = memo(function ExportPanel({ contacts }: ExportPanelPr
       </div>
 
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <Download className="h-4 w-4" />
-            Exportar contactos
+        <CardHeader className="pb-3 space-y-3">
+          <CardTitle className="text-sm flex items-center justify-between gap-2 flex-wrap">
+            <span className="flex items-center gap-2">
+              <Download className="h-4 w-4" />
+              Exportar contactos
+            </span>
+            <Badge variant="outline" className="text-[10px] gap-1 font-normal">
+              <FolderOpen className="h-3 w-3" /> Elegís carpeta y nombre al guardar
+            </Badge>
           </CardTitle>
+          <div className="space-y-1">
+            <Label htmlFor="export-filename" className="text-xs text-muted-foreground">
+              Nombre sugerido del archivo
+            </Label>
+            <Input
+              id="export-filename"
+              value={fileBaseName}
+              onChange={(e) => setFileBaseName(e.target.value)}
+              placeholder="Ej: tabla_record_limpia"
+              className="h-8 text-xs"
+            />
+          </div>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-3">
           <Button variant="outline" className="h-auto py-4 flex-col gap-2" onClick={() => handleExport("csv")} aria-label="Exportar contactos como CSV">

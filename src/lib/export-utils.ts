@@ -209,15 +209,56 @@ export function generateHTMLReport(contacts: UnifiedContact[]): string {
 </html>`;
 }
 
-export function downloadFile(content: string | Uint8Array, filename: string, mimeType: string) {
+interface SaveFilePickerWindow extends Window {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<{
+    createWritable: () => Promise<{
+      write: (data: Blob) => Promise<void>;
+      close: () => Promise<void>;
+    }>;
+  }>;
+}
+
+export async function downloadFile(
+  content: string | Uint8Array,
+  filename: string,
+  mimeType: string
+): Promise<boolean> {
   const blob =
     typeof content === "string"
       ? new Blob([content], { type: mimeType })
       : new Blob([content.buffer as ArrayBuffer], { type: mimeType });
+
+  const pickerWin = typeof window !== "undefined" ? (window as SaveFilePickerWindow) : undefined;
+  if (pickerWin?.showSaveFilePicker) {
+    try {
+      const ext = filename.includes(".") ? filename.slice(filename.lastIndexOf(".")) : "";
+      const baseMime = mimeType.split(";")[0].trim();
+      const handle = await pickerWin.showSaveFilePicker({
+        suggestedName: filename,
+        types: ext
+          ? [{ description: `Archivo ${ext.toUpperCase()}`, accept: { [baseMime]: [ext] } }]
+          : undefined,
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return true;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return false;
+      }
+      // Fallback a descarga directa si el navegador bloquea el selector
+    }
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+  return true;
 }

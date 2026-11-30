@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { exportCSV, exportVCF, exportJSON, generateHTMLReport } from "@/lib/export-utils";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { exportCSV, exportVCF, exportJSON, generateHTMLReport, downloadFile } from "@/lib/export-utils";
 import type { UnifiedContact } from "@/types/contact";
 
 function makeContact(overrides: Partial<UnifiedContact> = {}): UnifiedContact {
@@ -127,5 +127,40 @@ describe("generateHTMLReport", () => {
     ]);
     expect(html).toContain("Top 10 empresas");
     expect(html).toContain("Tech SA");
+  });
+});
+
+describe("downloadFile", () => {
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+    vi.restoreAllMocks();
+  });
+
+  it("uses showSaveFilePicker when available to let the user pick folder and name", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn().mockResolvedValue(undefined);
+    const picker = vi.fn().mockResolvedValue({
+      createWritable: vi.fn().mockResolvedValue({ write, close }),
+    });
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = picker;
+
+    const saved = await downloadFile("a,b\n1,2", "tabla_record.csv", "text/csv");
+    expect(saved).toBe(true);
+    expect(picker).toHaveBeenCalledWith(
+      expect.objectContaining({ suggestedName: "tabla_record.csv" })
+    );
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns false without downloading when user cancels showSaveFilePicker", async () => {
+    const abortErr = new Error("User aborted");
+    abortErr.name = "AbortError";
+    (window as unknown as Record<string, unknown>).showSaveFilePicker = vi
+      .fn()
+      .mockRejectedValue(abortErr);
+
+    const saved = await downloadFile("a,b\n1,2", "tabla_record.csv", "text/csv");
+    expect(saved).toBe(false);
   });
 });

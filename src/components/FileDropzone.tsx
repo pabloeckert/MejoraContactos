@@ -30,7 +30,7 @@ const typeIcons: Record<string, React.ReactNode> = {
 
 const ACCEPTED_EXTENSIONS = [".csv", ".xlsx", ".xls", ".vcf", ".json", ".txt"];
 const IGNORED_OUTPUT_FILES_RE =
-  /^(~\$|eventos_\d{4}-\d{2}-\d{2}|eventos_whatsapp_\d{4}|contactos_\d{4}-\d{2}-\d{2}|informe_\d{4}-\d{2}-\d{2}|lista-maestra)/i;
+  /^(~\$|informe_\d{4}-\d{2}-\d{2}\.html$)/i;
 
 function filterValidFiles(fileList: FileList | File[]): File[] {
   return Array.from(fileList).filter((f) => {
